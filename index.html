@@ -179,6 +179,22 @@
   #toast.bad button { display: block; }
 
   
+  /* ---------- แนบรูป (บก.ศป.) ---------- */
+  .ph-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
+  .ph-tall { grid-row: span 2; }
+  .ph-box {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    text-align: center; min-height: 130px; padding: 10px;
+    border: 2px dashed var(--khaki); border-radius: 12px; background: var(--cream-2);
+    color: var(--muted); font-size: 15px; cursor: pointer; overflow: hidden;
+  }
+  .ph-box input { position: absolute; inset: 0; opacity: 0; cursor: pointer; height: 100%; }
+  .ph-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+  .ph-box.busy::after {
+    content: 'กำลังย่อรูป...'; position: absolute; inset: 0; display: grid; place-items: center;
+    background: rgba(246,242,228,.85); color: var(--olive-800); font-weight: 600;
+  }
+  @media (max-width: 480px) { .ph-grid { grid-template-columns: 1fr; } .ph-tall { grid-row: auto; min-height: 220px; } }
 </style>
 </head>
 <body>
@@ -281,6 +297,17 @@
             <input type="tel" id="phone" autocomplete="tel" placeholder="08X-XXXXXXX">
             <div class="err">กรุณากรอกเบอร์โทรศัพท์</div>
           </div>
+        </div>
+      </section>
+
+      <!-- 5 รูปถ่าย (เฉพาะ บก.ศป.) -->
+      <section class="step" id="ph-section" style="display:none">
+        <div class="step-title"><span class="num">5</span><h2>รูปถ่าย</h2></div>
+        <p class="hint" style="margin:-6px 0 12px">เฉพาะหน่วย บก.ศป. ระบบย่อรูปให้อัตโนมัติก่อนอัปโหลด</p>
+        <div class="ph-grid">
+          <label class="ph-box ph-tall"><span>📷 รูปบุคคล<br><small>แนวตั้ง</small></span><input type="file" accept="image/*" data-key="person"></label>
+          <label class="ph-box"><span>📷 รูปหน้ารถ<br><small>แนวนอน</small></span><input type="file" accept="image/*" data-key="front"></label>
+          <label class="ph-box"><span>📷 รูปท้ายรถ<br><small>แนวนอน</small></span><input type="file" accept="image/*" data-key="back"></label>
         </div>
       </section>
 
@@ -462,11 +489,12 @@
       phone:   $('phone').value.trim()
     };
 
+    data.photos = window.getPhotoData ? window.getPhotoData() : null;
     hideToast();
     setBusy(true);
 
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 30000);
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 90000);
 
     fetch(APPS_SCRIPT_URL, {
       method: 'POST',
@@ -483,6 +511,7 @@
           try { addHistory(data.officer, data.rank + ' ' + data.lastname); } catch (e) { /* ประวัติในเครื่องพลาด ไม่กระทบการบันทึก */ }
           // ล้างเฉพาะข้อมูลรถ (ข้อมูลเจ้าของรถยังอยู่ เหมือนเดิม)
           ['car', 'color', 'plate', 'phone'].forEach(function (id) { $(id).value = ''; });
+          if (window.resetPhotos) window.resetPhotos(false);
           toast('ok', 'บันทึกข้อมูลเข้าแผ่นงานเรียบร้อยแล้ว');
         } else {
           toast('bad', 'บันทึกไม่สำเร็จ: ' + (res && res.message ? res.message : 'ไม่ทราบสาเหตุ'));
@@ -513,6 +542,7 @@
     document.querySelectorAll('.field.invalid').forEach(function (f) { f.classList.remove('invalid'); });
     $('officerName').value = '';
     renderHistory();
+    if (window.resetPhotos) window.resetPhotos(true);
     toast('ok', 'ล้างแบบฟอร์มแล้ว พร้อมเริ่มใหม่');
   });
   function cancelReset() {
@@ -614,6 +644,64 @@
   if (last) $('officerName').value = last;
   loadUnits();
   renderHistory();
+})();
+</script>
+
+<script>
+(function () {
+  'use strict';
+  var PHOTO_UNIT = 'บก.ศป.';
+  var unitSel = document.getElementById('unit');
+  var sec = document.getElementById('ph-section');
+  var photos = {};
+
+  function toggle() { sec.style.display = unitSel.value === PHOTO_UNIT ? 'block' : 'none'; }
+  unitSel.addEventListener('change', toggle);
+
+  function compress(file, max, q) {
+    return new Promise(function (res, rej) {
+      var img = new Image();
+      img.onload = function () {
+        var s = Math.min(1, max / Math.max(img.width, img.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        res(c.toDataURL('image/jpeg', q));
+      };
+      img.onerror = rej;
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  sec.querySelectorAll('input[type=file]').forEach(function (inp) {
+    inp.addEventListener('change', function () {
+      var f = inp.files[0]; if (!f) return;
+      var box = inp.parentElement;
+      box.classList.add('busy');
+      compress(f, 1280, 0.7).then(function (url) {
+        photos[inp.dataset.key] = url.split(',')[1];
+        var old = box.querySelector('img'); if (old) old.remove();
+        var im = document.createElement('img'); im.src = url; im.alt = '';
+        box.insertBefore(im, box.firstChild);
+      }).catch(function () {
+        box.querySelector('span').textContent = 'เปิดรูปนี้ไม่ได้ ลองเลือกรูปอื่น';
+      }).then(function () { box.classList.remove('busy'); });
+    });
+  });
+
+  window.getPhotoData = function () {
+    return unitSel.value === PHOTO_UNIT && Object.keys(photos).length ? photos : null;
+  };
+  window.resetPhotos = function (all) {
+    ['front', 'back'].concat(all ? ['person'] : []).forEach(function (k) {
+      delete photos[k];
+      var inp = sec.querySelector('input[data-key="' + k + '"]');
+      inp.value = '';
+      var im = inp.parentElement.querySelector('img'); if (im) im.remove();
+    });
+    toggle();
+  };
 })();
 </script>
 
